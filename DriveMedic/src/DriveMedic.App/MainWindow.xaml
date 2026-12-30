@@ -1,0 +1,93 @@
+<Window x:Class="DriveMedic.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DriveMedic — Storage Diagnostics"
+        Height="780" Width="1280"
+        MinHeight="620" MinWidth="980"
+        Background="{StaticResource CanvasBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="240" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar Navigation -->
+        <Border Grid.Column="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="12,16">
+                <TextBlock DockPanel.Dock="Top" Text="DriveMedic" FontSize="18" FontWeight="SemiBold" Margin="12,0,0,20" />
+                <StackPanel DockPanel.Dock="Bottom" Margin="4,12,4,0">
+                    <CheckBox Content="Mask serial numbers" IsChecked="{Binding MaskSerialNumbers}" Foreground="{StaticResource TextMutedBrush}" Margin="8,0,0,10" />
+                    <Button Content="{Binding ModeLabel}" Command="{Binding ToggleModeCommand}" Style="{StaticResource NavButtonStyle}" />
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Button Content="Dashboard" Command="{Binding NavigateCommand}" CommandParameter="Dashboard" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="My Devices" Command="{Binding NavigateCommand}" CommandParameter="Devices" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Health Diagnostics" Command="{Binding NavigateCommand}" CommandParameter="Health" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Performance (Planned)" Command="{Binding NavigateCommand}" CommandParameter="Planned" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Capacity &amp; Integrity (Planned)" Command="{Binding NavigateCommand}" CommandParameter="Planned" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="File System Repair (Planned)" Command="{Binding NavigateCommand}" CommandParameter="Planned" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Data Recovery (Planned)" Command="{Binding NavigateCommand}" CommandParameter="Planned" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Partition Tools (Planned)" Command="{Binding NavigateCommand}" CommandParameter="Planned" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Disk Imaging &amp; Cloning (Planned)" Command="{Binding NavigateCommand}" CommandParameter="Planned" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Reports" Command="{Binding NavigateCommand}" CommandParameter="Reports" Style="{StaticResource NavButtonStyle}" />
+                        <Button Content="Settings" Command="{Binding NavigateCommand}" CommandParameter="Settings" Style="{StaticResource NavButtonStyle}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- Main Workspace -->
+        <DockPanel Grid.Column="1">
+            <Border DockPanel.Dock="Top" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="24,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="{Binding ActiveSection}" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Scan Devices" Command="{Binding RefreshCommand}" Padding="16,8" Background="{StaticResource AccentBrush}" Foreground="White" BorderThickness="0" Cursor="Hand" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <ScrollViewer Padding="24">
+                <StackPanel>
+                    <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="16" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="Native Storage Engine" FontWeight="SemiBold" Margin="0,0,0,6" />
+                            <TextBlock Text="{Binding EngineStatusSummary}" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <DataGrid ItemsSource="{Binding Devices}"
+                              SelectedItem="{Binding SelectedDevice}"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              Background="{StaticResource SurfaceBrush}"
+                              Foreground="{StaticResource TextPrimaryBrush}"
+                              BorderBrush="{StaticResource BorderBrush}"
+                              RowBackground="{StaticResource SurfaceBrush}"
+                              AlternatingRowBackground="#161A20"
+                              GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="{StaticResource BorderBrush}"
+                              HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Device Path" Binding="{Binding DevicePath}" Width="180" />
+                            <DataGridTextColumn Header="Model" Binding="{Binding DisplayName}" Width="*" />
+                            <DataGridTextColumn Header="Bus" Binding="{Binding BusType}" Width="90" />
+                            <DataGridTextColumn Header="Media" Binding="{Binding MediaType}" Width="90" />
+                            <DataGridTextColumn Header="Capacity (Bytes)" Binding="{Binding TotalCapacityBytes}" Width="150" />
+                            <DataGridTextColumn Header="Firmware" Binding="{Binding FirmwareRevision}" Width="120" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</Window>

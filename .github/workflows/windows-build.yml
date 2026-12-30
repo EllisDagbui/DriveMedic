@@ -1,0 +1,337 @@
+name: Windows Build and Package
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Build configuration'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOLUTION_ROOT: DriveMedic
+  APP_PROJECT: DriveMedic/src/DriveMedic.App/DriveMedic.App.csproj
+  NATIVE_PROJECT: DriveMedic/src/DriveMedic.Native/DriveMedic.Native.vcxproj
+  UNIT_TESTS: DriveMedic/tests/DriveMedic.UnitTests/DriveMedic.UnitTests.csproj
+  INTEGRATION_TESTS: DriveMedic/tests/DriveMedic.IntegrationTests/DriveMedic.IntegrationTests.csproj
+  INSTALLER_SCRIPT: DriveMedic/installer/DriveMedic.iss
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (${{ inputs.configuration || 'Release' }})
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine build configuration and version
+        id: meta
+        shell: pwsh
+        run: |
+          $config = "${{ inputs.configuration }}"
+          if ([string]::IsNullOrWhiteSpace($config)) { $config = "Release" }
+
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $tag = "${{ github.ref_name }}"
+            $version = $tag.TrimStart("v")
+          } else {
+            $version = "0.1.0-ci.${{ github.run_number }}"
+          }
+
+          # Inno Setup and AssemblyVersion accept numeric X.Y.Z
+          $numericVersion = ($version -split "-")[0]
+          if ($numericVersion -notmatch '^\d+\.\d+\.\d+$') {
+            $numericVersion = "0.1.0"
+          }
+
+          "configuration=$config" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "numeric_version=$numericVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Configuration: $config | Version: $version | Numeric: $numericVersion"
+
+      - name: Setup .NET 8 SDK (LTS)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup MSBuild (Visual Studio 2022 / MSVC v143)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Inspect installed Windows toolchain
+        shell: pwsh
+        run: |
+          dotnet --version
+          msbuild -version
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            & $vswhere -latest -products * -property displayName
+          }
+
+      - name: Build native C++ storage engine (DriveMedic.Native x64)
+        shell: pwsh
+        run: |
+          $config = "${{ steps.meta.outputs.configuration }}"
+          msbuild "${{ env.NATIVE_PROJECT }}" /p:Configuration=$config /p:Platform=x64 /m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $dllPath = "DriveMedic\src\DriveMedic.Native\bin\x64\$config\DriveMedic.Native.dll"
+          if (-not (Test-Path $dllPath)) {
+            throw "Native DLL not found at expected path: $dllPath"
+          }
+          $item = Get-Item $dllPath
+          Write-Host "Built $dllPath ($($item.Length) bytes)"
+
+      - name: Restore NuGet packages
+        shell: pwsh
+        run: |
+          dotnet restore "${{ env.APP_PROJECT }}" -r win-x64
+          dotnet restore "${{ env.UNIT_TESTS }}"
+          dotnet restore "${{ env.INTEGRATION_TESTS }}"
+
+      - name: Build managed C# solution projects
+        shell: pwsh
+        run: |
+          $config = "${{ steps.meta.outputs.configuration }}"
+          $numVer = "${{ steps.meta.outputs.numeric_version }}"
+          dotnet build "${{ env.APP_PROJECT }}" `
+            -c $config `
+            -r win-x64 `
+            --no-restore `
+            -p:Version=$numVer `
+            -p:RequireNativeDll=true
+
+          dotnet build "${{ env.UNIT_TESTS }}" -c $config --no-restore
+          dotnet build "${{ env.INTEGRATION_TESTS }}" -c $config --no-restore
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          $config = "${{ steps.meta.outputs.configuration }}"
+          dotnet test "${{ env.UNIT_TESTS }}" `
+            -c $config `
+            --no-build `
+            --logger "trx;LogFileName=unit-tests.trx" `
+            --results-directory DriveMedic/artifacts/test-results
+
+      - name: Run read-only integration tests
+        shell: pwsh
+        run: |
+          $config = "${{ steps.meta.outputs.configuration }}"
+          dotnet test "${{ env.INTEGRATION_TESTS }}" `
+            -c $config `
+            --no-build `
+            --logger "trx;LogFileName=integration-tests.trx" `
+            --results-directory DriveMedic/artifacts/test-results
+
+      - name: Publish self-contained Windows x64 portable package
+        shell: pwsh
+        run: |
+          $config = "${{ steps.meta.outputs.configuration }}"
+          $numVer = "${{ steps.meta.outputs.numeric_version }}"
+          $portableDir = "DriveMedic/artifacts/portable"
+          if (Test-Path $portableDir) { Remove-Item $portableDir -Recurse -Force }
+
+          dotnet publish "${{ env.APP_PROJECT }}" `
+            -c $config `
+            -r win-x64 `
+            --self-contained true `
+            --no-restore `
+            -p:Version=$numVer `
+            -p:PublishSingleFile=false `
+            -p:RequireNativeDll=true `
+            -o $portableDir
+
+      - name: Verify packaged native dependencies and architecture
+        shell: pwsh
+        run: |
+          $portableDir = "DriveMedic/artifacts/portable"
+          foreach ($required in @("DriveMedic.App.exe", "DriveMedic.Native.dll")) {
+            $path = Join-Path $portableDir $required
+            if (-not (Test-Path $path)) {
+              throw "Missing required packaged file: $path"
+            }
+          }
+
+          $sqliteDll = Get-ChildItem -Path $portableDir -Recurse -Filter "e_sqlite3.dll" | Select-Object -First 1
+          if (-not $sqliteDll) {
+            throw "Missing SQLite native dependency (e_sqlite3.dll) in published output."
+          }
+
+          # Verify PE machine type is AMD64 (0x8664) for EXE and native DLL
+          function Assert-PE64([string]$filePath) {
+            $bytes = [System.IO.File]::ReadAllBytes($filePath)
+            $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            if ($machine -ne 0x8664) {
+              throw "$filePath is not x64 (PE machine header: 0x$($machine.ToString('X4')))"
+            }
+            Write-Host "Verified PE x64: $filePath"
+          }
+
+          Assert-PE64 (Join-Path $portableDir "DriveMedic.App.exe")
+          Assert-PE64 (Join-Path $portableDir "DriveMedic.Native.dll")
+          Assert-PE64 $sqliteDll.FullName
+
+          # Confirm static CRT linking (/MT) so VCRUNTIME140.dll is not required at runtime
+          $dumpbin = (Get-Command dumpbin.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $dumpbin) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            if (Test-Path $vswhere) {
+              $vsPath = & $vswhere -latest -products * -property installationPath
+              if ($vsPath) {
+                $found = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "dumpbin.exe" -ErrorAction SilentlyContinue |
+                         Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+                         Select-Object -First 1
+                if ($found) { $dumpbin = $found.FullName }
+              }
+            }
+          }
+          if ($dumpbin) {
+            $deps = & $dumpbin /nologo /dependents (Join-Path $portableDir "DriveMedic.Native.dll")
+            Write-Host ($deps -join "`n")
+            if (($deps -join "`n") -match 'VCRUNTIME140|MSVCP140') {
+              throw "DriveMedic.Native.dll unexpectedly links dynamic VC++ runtime DLLs."
+            }
+            Write-Host "Verified static CRT linkage (no VCRUNTIME140/MSVCP140 dependency)."
+          } else {
+            Write-Host "Note: dumpbin.exe not located; skipping dynamic CRT dependency check."
+          }
+
+          $totalMb = [Math]::Round(((Get-ChildItem $portableDir -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1MB), 2)
+          Write-Host "Portable package total size: $totalMb MB"
+
+      - name: Smoke-test DriveMedic.App.exe launch
+        shell: pwsh
+        run: |
+          $exePath = (Resolve-Path "DriveMedic/artifacts/portable/DriveMedic.App.exe").Path
+          $proc = Start-Process -FilePath $exePath -PassThru
+          Start-Sleep -Seconds 4
+          if ($proc.HasExited) {
+            throw "DriveMedic.App.exe exited prematurely with exit code $($proc.ExitCode)."
+          }
+          Stop-Process -Id $proc.Id -Force
+          Write-Host "Smoke test passed: DriveMedic.App.exe launched cleanly and remained responsive."
+
+      - name: Create portable ZIP archive and checksum
+        shell: pwsh
+        run: |
+          $version = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path "DriveMedic/artifacts/dist" | Out-Null
+          $zipPath = "DriveMedic/artifacts/dist/DriveMedic-Portable-win-x64-$version.zip"
+          Compress-Archive -Path "DriveMedic/artifacts/portable/*" -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $zipPath -Leaf)" | Out-File -FilePath "DriveMedic/artifacts/dist/SHA256SUMS.txt" -Encoding ascii -Append
+          Write-Host "Created $zipPath ($hash)"
+
+      - name: Ensure Inno Setup 6 is available
+        id: inno
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              "iscc_path=$defaultPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              exit 0
+            }
+            choco install innosetup -y --no-progress
+            if (-not (Test-Path $defaultPath)) {
+              throw "Inno Setup compiler (ISCC.exe) could not be installed."
+            }
+            "iscc_path=$defaultPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "iscc_path=$($iscc.Source)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Build Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $iscc = "${{ steps.inno.outputs.iscc_path }}"
+          $numVer = "${{ steps.meta.outputs.numeric_version }}"
+          $sourceDir = (Resolve-Path "DriveMedic/artifacts/portable").Path
+          $outputDir = (Resolve-Path "DriveMedic/artifacts/dist").Path
+
+          & $iscc "/DMyAppVersion=$numVer" "/DSourceDir=$sourceDir" "/DOutputDir=$outputDir" "${{ env.INSTALLER_SCRIPT }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setupExe = Join-Path $outputDir "DriveMedic-Setup-win-x64-$numVer.exe"
+          if (-not (Test-Path $setupExe)) {
+            throw "Expected installer executable not found: $setupExe"
+          }
+          $hash = (Get-FileHash -Path $setupExe -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $setupExe -Leaf)" | Out-File -FilePath "DriveMedic/artifacts/dist/SHA256SUMS.txt" -Encoding ascii -Append
+          Write-Host "Built installer: $setupExe ($hash)"
+
+      - name: Upload portable package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveMedic-Windows-x64-Portable
+          path: |
+            DriveMedic/artifacts/dist/DriveMedic-Portable-win-x64-*.zip
+            DriveMedic/artifacts/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveMedic-Windows-x64-Installer
+          path: |
+            DriveMedic/artifacts/dist/DriveMedic-Setup-win-x64-*.exe
+            DriveMedic/artifacts/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveMedic-Test-Results
+          path: DriveMedic/artifacts/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish tagged GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release-assets/DriveMedic-Portable-win-x64-*.zip
+            release-assets/DriveMedic-Setup-win-x64-*.exe
+            release-assets/SHA256SUMS.txt

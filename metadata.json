@@ -1,0 +1,6 @@
+{
+  "name": "DriveMedic",
+  "description": "Professional Windows storage diagnostics, repair and recovery suite — Milestone 1 architecture, native C++ engine, WPF solution, and live environment workbench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

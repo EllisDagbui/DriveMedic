@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>DriveMedic.App</AssemblyName>
+    <Product>DriveMedic</Product>
+    <Description>Professional Windows storage diagnostics, repair and recovery suite</Description>
+    <Version>0.1.0</Version>
+    <NativeDllPath>$(MSBuildThisFileDirectory)..\DriveMedic.Native\bin\x64\$(Configuration)\DriveMedic.Native.dll</NativeDllPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DriveMedic.Core\DriveMedic.Core.csproj" />
+    <ProjectReference Include="..\DriveMedic.Data\DriveMedic.Data.csproj" />
+    <ProjectReference Include="..\DriveMedic.Infrastructure\DriveMedic.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(NativeDllPath)"
+          Condition="Exists('$(NativeDllPath)')"
+          Link="DriveMedic.Native.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="VerifyNativeEngineDll" BeforeTargets="Build;Publish" Condition="'$(RequireNativeDll)' == 'true'">
+    <Error Condition="!Exists('$(NativeDllPath)')"
+           Text="Native C++ engine DLL not found at '$(NativeDllPath)'. Build DriveMedic.Native (x64 $(Configuration)) before building or publishing DriveMedic.App." />
+  </Target>
+</Project>
