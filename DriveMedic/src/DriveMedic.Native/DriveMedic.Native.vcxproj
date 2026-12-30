@@ -80,6 +80,7 @@
     <ClCompile Include="src\native_exports.cpp" />
     <ClCompile Include="src\win32_storage_enumerator.cpp" />
     <ClCompile Include="src\smart_nvme_reader.cpp" />
+    <ClCompile Include="src\win32_partition_and_io.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

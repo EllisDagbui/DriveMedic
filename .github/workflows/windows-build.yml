@@ -104,7 +104,7 @@ jobs:
       - name: Restore NuGet packages
         shell: pwsh
         run: |
-          dotnet restore "${{ env.APP_PROJECT }}" -r win-x64
+          dotnet restore "${{ env.APP_PROJECT }}" -r win-x64 -p:SelfContained=true
           dotnet restore "${{ env.UNIT_TESTS }}"
           dotnet restore "${{ env.INTEGRATION_TESTS }}"
 

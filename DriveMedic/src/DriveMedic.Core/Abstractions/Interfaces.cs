@@ -25,6 +25,8 @@ public interface IStorageService
     Task<StorageOperationResult<IReadOnlyList<StorageDeviceInfo>>> EnumerateDevicesAsync(CancellationToken ct = default);
     Task<StorageOperationResult<StorageDeviceInfo>> GetDeviceDetailsAsync(uint deviceNumber, CancellationToken ct = default);
     Task<StorageOperationResult<DeviceHealthDiagnostics>> GetHealthDiagnosticsAsync(uint deviceNumber, CancellationToken ct = default);
+    Task<StorageOperationResult<DiskLayoutInfo>> GetDiskLayoutAsync(uint deviceNumber, ulong totalCapacityBytes, CancellationToken ct = default);
+    Task<StorageOperationResult<byte[]>> ReadSectorsReadOnlyAsync(uint deviceNumber, ulong byteOffset, uint byteCount, CancellationToken ct = default);
 }
 
 public interface IDeviceWatcher

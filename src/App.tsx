@@ -9,7 +9,7 @@ import { NAV_ITEMS, Sidebar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
 import { DevicesView } from './components/DevicesView';
 import { HealthView } from './components/HealthView';
-import { PlannedModuleView } from './components/PlannedModuleView';
+import { InteractiveToolView } from './components/InteractiveToolView';
 import { SolutionExplorerView } from './components/SolutionExplorerView';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
@@ -29,6 +29,7 @@ const FALLBACK_SETTINGS: DriveMedicSettings = {
   confirmBeforeAnyWrite: true,
   recommendImagingBeforeRepair: true,
   minimumLogLevel: 'Information',
+  temperatureWarningCelsius: 60,
 };
 
 export default function App() {
@@ -60,8 +61,8 @@ export default function App() {
         fetch('/api/settings'),
       ]);
 
-      if (!envRes.ok || !storageRes.ok) {
-        throw new Error('Backend inspection endpoint unavailable.');
+      if (!envRes.ok || !storageRes.ok || !abiRes.ok || !histRes.ok || !settingsRes.ok) {
+        throw new Error('One or more backend inspection endpoints returned an error.');
       }
 
       const [envData, storageData, abiData, histData, settingsData] = await Promise.all([
@@ -76,7 +77,7 @@ export default function App() {
       setStorage(storageData);
       setNativeCheck(abiData);
       setHistory(Array.isArray(histData.entries) ? histData.entries : []);
-      setSettings(settingsData);
+      setSettings({ ...FALLBACK_SETTINGS, ...settingsData });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to connect to DriveMedic backend.');
     } finally {
@@ -98,13 +99,17 @@ export default function App() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setSettings(updated);
+        setSettings({ ...FALLBACK_SETTINGS, ...updated });
         const histRes = await fetch('/api/history');
         if (histRes.ok) {
           const histData = await histRes.json();
           setHistory(Array.isArray(histData.entries) ? histData.entries : []);
         }
+      } else {
+        setLoadError('Failed to save settings.');
       }
+    } catch {
+      setLoadError('Unable to reach settings endpoint.');
     } finally {
       setSavingSettings(false);
     }
@@ -152,23 +157,30 @@ export default function App() {
   };
 
   const handleClearHistory = async () => {
-    const res = await fetch('/api/history', { method: 'DELETE' });
-    if (res.ok) {
-      setHistory([]);
+    try {
+      const res = await fetch('/api/history', { method: 'DELETE' });
+      if (res.ok) {
+        setHistory([]);
+      } else {
+        setLoadError('Failed to clear diagnostic history.');
+      }
+    } catch {
+      setLoadError('Unable to reach history endpoint.');
     }
   };
 
   const activeNavItem = NAV_ITEMS.find((i) => i.id === activeSection);
-  const isPlannedSection =
+  const isToolSection =
     activeSection === 'performance' ||
     activeSection === 'capacity' ||
     activeSection === 'fs-repair' ||
     activeSection === 'recovery' ||
     activeSection === 'partitions' ||
+    activeSection === 'surface' ||
     activeSection === 'imaging';
 
   return (
-    <div className="min-h-screen bg-[#0D0F12] text-[#E6E9EE] flex">
+    <div className="min-h-screen bg-[#FFFFFF] text-[#1F2937] flex">
       <Sidebar
         activeSection={activeSection}
         onSelect={setActiveSection}
@@ -179,33 +191,33 @@ export default function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-[#262B34] bg-[#13161B] px-4 sm:px-6">
+        <header className="h-13 sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-[#D8DEE6] bg-white px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden rounded p-1.5 text-[#9AA6B8] hover:bg-[#1E232B] hover:text-[#E6E9EE] transition-colors cursor-pointer"
+              className="lg:hidden rounded p-1.5 text-[#5F6B7A] hover:bg-[#F4F6F9] hover:text-[#1F2937] transition-colors cursor-pointer"
             >
               <Menu className="h-4.5 w-4.5" />
             </button>
-            <h1 className="text-[16px] font-semibold tracking-tight text-[#F0F2F5] truncate whitespace-nowrap">
+            <h1 className="text-[15.5px] font-semibold tracking-tight text-[#1F2937] truncate whitespace-nowrap">
               {activeNavItem?.label ?? 'Dashboard'}
             </h1>
           </div>
-          <div className="text-[12px] text-[#8D99AB] whitespace-nowrap shrink-0">
-            Read-Only · {settings.mode === 'simple' ? 'Simple Mode' : 'Advanced Mode'}
+          <div className="text-[12px] text-[#5F6B7A] whitespace-nowrap shrink-0">
+            Read-Only Default · {settings.mode === 'simple' ? 'Simple Mode' : 'Advanced Mode'}
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1320px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 max-w-[1360px] w-full mx-auto">
           {loadError && (
-            <div className="mb-6 rounded border border-red-500/40 bg-red-950/30 px-4 py-3 text-[13px] text-red-200 flex items-center justify-between gap-4">
+            <div className="mb-4 rounded border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-[13px] text-[#B91C1C] flex items-center justify-between gap-4">
               <span>{loadError}</span>
               <button
                 type="button"
                 onClick={() => void loadAll()}
-                className="rounded border border-red-400/40 px-3 py-1 text-[12px] hover:bg-red-900/40 cursor-pointer shrink-0"
+                className="rounded border border-[#FCA5A5] bg-white px-3 py-1 text-[12px] font-medium hover:bg-[#FEE2E2] cursor-pointer shrink-0"
               >
                 Retry
               </button>
@@ -213,10 +225,10 @@ export default function App() {
           )}
 
           {loadingInitial ? (
-            <div className="space-y-4">
-              <div className="h-28 rounded border border-[#262B34] bg-[#13161B] animate-pulse" />
-              <div className="h-24 rounded border border-[#262B34] bg-[#13161B] animate-pulse" />
-              <div className="h-72 rounded border border-[#262B34] bg-[#13161B] animate-pulse" />
+            <div className="space-y-3">
+              <div className="h-16 rounded border border-[#D8DEE6] bg-[#F4F6F9] animate-pulse" />
+              <div className="h-24 rounded border border-[#D8DEE6] bg-[#F4F6F9] animate-pulse" />
+              <div className="h-64 rounded border border-[#D8DEE6] bg-[#F4F6F9] animate-pulse" />
             </div>
           ) : (
             <>
@@ -250,8 +262,15 @@ export default function App() {
                   onNavigate={setActiveSection}
                 />
               )}
-              {isPlannedSection && (
-                <PlannedModuleView section={activeSection} mode={settings.mode} />
+              {isToolSection && (
+                <InteractiveToolView
+                  section={activeSection}
+                  mode={settings.mode}
+                  storage={storage}
+                  onHistoryAdded={(entry) => setHistory((prev) => [entry, ...prev])}
+                  onOpenCode={setSelectedSolutionFile}
+                  onNavigate={setActiveSection}
+                />
               )}
               {activeSection === 'solution' && (
                 <SolutionExplorerView
@@ -273,6 +292,19 @@ export default function App() {
             </>
           )}
         </main>
+
+        <footer className="border-t border-[#D8DEE6] bg-[#F4F6F9] px-4 sm:px-6 py-2 text-[11.5px] text-[#5F6B7A] flex items-center justify-between gap-4">
+          <span className="truncate">
+            {environment
+              ? `${environment.hostname} · ${storage?.volumes.length ?? 0} mounted volume(s)`
+              : 'DriveMedic Storage Utility'}
+          </span>
+          <span className="whitespace-nowrap shrink-0">
+            {nativeCheck?.succeeded
+              ? `Native ABI ${nativeCheck.passedCount}/${nativeCheck.checks.length} passed`
+              : 'Windows x64 target'}
+          </span>
+        </footer>
       </div>
     </div>
   );

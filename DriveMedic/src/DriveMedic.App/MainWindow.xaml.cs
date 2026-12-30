@@ -8,6 +8,7 @@ namespace DriveMedic.App;
 public partial class MainWindow : Window
 {
     private readonly DeviceWatcherService _watcher;
+    private HwndSource? _hwndSource;
 
     public MainWindow(MainViewModel viewModel, DeviceWatcherService watcher)
     {
@@ -16,13 +17,19 @@ public partial class MainWindow : Window
         _watcher = watcher;
 
         SourceInitialized += OnSourceInitialized;
-        Closed += (_, _) => _watcher.Stop();
+        Closed += (_, _) =>
+        {
+            _hwndSource?.RemoveHook(WndProc);
+            _hwndSource = null;
+            _watcher.Stop();
+        };
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         if (PresentationSource.FromVisual(this) is HwndSource source)
         {
+            _hwndSource = source;
             source.AddHook(WndProc);
             _watcher.Start();
         }

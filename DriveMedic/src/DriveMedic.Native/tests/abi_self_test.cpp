@@ -63,14 +63,35 @@ int main() {
               ? (s == DM_STATUS_ERR_PLATFORM && health.available_fields_mask == 0u && health.smart_supported == 0u)
               : true);
 
-    /* 6. Status string lookup */
+    /* 6. Partition layout & read-only sector reader ABI checks */
+    check("dm_get_partition_struct_size matches sizeof(DmPartitionInfo)",
+          dm_get_partition_struct_size() == sizeof(DmPartitionInfo));
+    check("dm_get_disk_layout rejects null out_count",
+          dm_get_disk_layout(0, nullptr, 0, nullptr, nullptr) == DM_STATUS_ERR_INVALID_ARG);
+    DmPartitionInfo parts[4]{};
+    uint32_t pcount = 99;
+    uint32_t pstyle = 99;
+    s = dm_get_disk_layout(0, parts, 4, &pcount, &pstyle);
+    check("Non-Windows disk layout returns ERR_PLATFORM with 0 partitions",
+          abi.platform_is_windows == 0u ? (s == DM_STATUS_ERR_PLATFORM && pcount == 0) : true);
+
+    check("dm_read_sectors_readonly rejects null out_bytes_read",
+          dm_read_sectors_readonly(0, 0, 512, nullptr, nullptr) == DM_STATUS_ERR_INVALID_ARG);
+    uint8_t sec[512]{};
+    uint32_t bread = 99;
+    s = dm_read_sectors_readonly(0, 0, 512, sec, &bread);
+    check("Non-Windows sector read returns ERR_PLATFORM with 0 bytes",
+          abi.platform_is_windows == 0u ? (s == DM_STATUS_ERR_PLATFORM && bread == 0) : true);
+
+    /* 7. Status string lookup */
     check("dm_status_to_string(OK) == OK", std::strcmp(dm_status_to_string(DM_STATUS_OK), "OK") == 0);
     check("dm_status_to_string(DEVICE_REMOVED) non-empty",
           std::strlen(dm_status_to_string(DM_STATUS_ERR_DEVICE_REMOVED)) > 5);
 
     std::cout << "\nSTRUCT_SIZES: DmAbiInfo=" << sizeof(DmAbiInfo)
               << " DmDeviceInfo=" << sizeof(DmDeviceInfo)
-              << " DmHealthInfo=" << sizeof(DmHealthInfo) << "\n";
+              << " DmHealthInfo=" << sizeof(DmHealthInfo)
+              << " DmPartitionInfo=" << sizeof(DmPartitionInfo) << "\n";
     std::cout << "LAST_ERROR: " << err_buf << "\n";
     std::cout << "TOTAL_PASSED: " << passed << "\n";
     return 0;

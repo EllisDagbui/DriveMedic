@@ -20,10 +20,12 @@ void copy_cstr(char* dest, size_t dest_size, const std::string& src) {
     dest[n] = '\0';
 }
 
-/* Platform-specific implementations (win32_storage_enumerator.cpp / smart_nvme_reader.cpp / linux_test_stub.cpp) */
+/* Platform-specific implementations (win32_storage_enumerator.cpp / smart_nvme_reader.cpp / win32_partition_and_io.cpp / linux_test_stub.cpp) */
 DmStatus platform_enumerate_devices(DmDeviceInfo* out_devices, uint32_t capacity, uint32_t* out_count);
 DmStatus platform_get_device_details(uint32_t device_number, DmDeviceInfo* out_info);
 DmStatus platform_get_health_diagnostics(uint32_t device_number, DmHealthInfo* out_health);
+DmStatus platform_get_disk_layout(uint32_t device_number, DmPartitionInfo* out_partitions, uint32_t capacity, uint32_t* out_count, uint32_t* out_partition_style);
+DmStatus platform_read_sectors_readonly(uint32_t device_number, uint64_t byte_offset, uint32_t byte_count, uint8_t* out_buffer, uint32_t* out_bytes_read);
 
 } // namespace drivemedic::native
 
@@ -114,6 +116,53 @@ DM_API DmStatus DM_CALL dm_get_last_error_message(
     }
     drivemedic::native::copy_cstr(out_buffer, buffer_size, drivemedic::native::g_last_error);
     return DM_STATUS_OK;
+}
+
+DM_API uint32_t DM_CALL dm_get_partition_struct_size(void) {
+    return static_cast<uint32_t>(sizeof(DmPartitionInfo));
+}
+
+DM_API DmStatus DM_CALL dm_get_disk_layout(
+    uint32_t device_number,
+    DmPartitionInfo* out_partitions,
+    uint32_t capacity,
+    uint32_t* out_count,
+    uint32_t* out_partition_style
+) {
+    if (!out_count) {
+        drivemedic::native::set_last_error("out_count pointer must not be null.");
+        return DM_STATUS_ERR_INVALID_ARG;
+    }
+    *out_count = 0;
+    if (capacity > 0 && !out_partitions) {
+        drivemedic::native::set_last_error("out_partitions must not be null when capacity > 0.");
+        return DM_STATUS_ERR_INVALID_ARG;
+    }
+    if (capacity > DM_MAX_PARTITIONS) {
+        capacity = DM_MAX_PARTITIONS;
+    }
+    return drivemedic::native::platform_get_disk_layout(
+        device_number, out_partitions, capacity, out_count, out_partition_style);
+}
+
+DM_API DmStatus DM_CALL dm_read_sectors_readonly(
+    uint32_t device_number,
+    uint64_t byte_offset,
+    uint32_t byte_count,
+    uint8_t* out_buffer,
+    uint32_t* out_bytes_read
+) {
+    if (!out_bytes_read) {
+        drivemedic::native::set_last_error("out_bytes_read pointer must not be null.");
+        return DM_STATUS_ERR_INVALID_ARG;
+    }
+    *out_bytes_read = 0;
+    if (byte_count > 0 && !out_buffer) {
+        drivemedic::native::set_last_error("out_buffer must not be null when byte_count > 0.");
+        return DM_STATUS_ERR_INVALID_ARG;
+    }
+    return drivemedic::native::platform_read_sectors_readonly(
+        device_number, byte_offset, byte_count, out_buffer, out_bytes_read);
 }
 
 DM_API const char* DM_CALL dm_status_to_string(DmStatus status) {

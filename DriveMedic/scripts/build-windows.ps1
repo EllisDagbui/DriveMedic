@@ -36,7 +36,7 @@ try {
 
     # 3. Restore and build managed projects
     Write-Host "--- Restoring NuGet packages ---"
-    & dotnet restore "src\DriveMedic.App\DriveMedic.App.csproj" -r win-x64
+    & dotnet restore "src\DriveMedic.App\DriveMedic.App.csproj" -r win-x64 -p:SelfContained=true
     & dotnet restore "tests\DriveMedic.UnitTests\DriveMedic.UnitTests.csproj"
     & dotnet restore "tests\DriveMedic.IntegrationTests\DriveMedic.IntegrationTests.csproj"
 

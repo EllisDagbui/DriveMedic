@@ -133,7 +133,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository
                 Outcome = reader.GetString(3),
                 Summary = reader.GetString(4),
                 WasReadOnly = reader.GetInt64(5) == 1,
-                TimestampUtc = DateTimeOffset.Parse(reader.GetString(6))
+                TimestampUtc = DateTimeOffset.Parse(reader.GetString(6), System.Globalization.CultureInfo.InvariantCulture)
             });
         }
 

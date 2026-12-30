@@ -1,4 +1,4 @@
-import { AlertTriangle, FileCode2 } from 'lucide-react';
+import { Code2 } from 'lucide-react';
 import type { NavSectionId, OperatingMode } from '../types/drivemedic';
 
 interface HealthViewProps {
@@ -7,96 +7,65 @@ interface HealthViewProps {
   onNavigate: (id: NavSectionId) => void;
 }
 
-const HEALTH_ATTRIBUTES = [
-  { name: 'Temperature (°C)', source: 'NVMe Log 0x02 / ATA 0xC2', mask: 'DM_HEALTH_HAS_TEMPERATURE' },
-  { name: 'Power-On Hours', source: 'NVMe Log 0x02 / ATA 0x09', mask: 'DM_HEALTH_HAS_POWER_ON_HOURS' },
-  { name: 'Power Cycle Count', source: 'NVMe Log 0x02 / ATA 0x0C', mask: 'DM_HEALTH_HAS_POWER_CYCLES' },
-  { name: 'Percentage Used', source: 'NVMe Log 0x02', mask: 'DM_HEALTH_HAS_PERCENTAGE_USED' },
-  { name: 'Available Spare (%)', source: 'NVMe Log 0x02', mask: 'DM_HEALTH_HAS_AVAILABLE_SPARE' },
-  { name: 'Spare Threshold (%)', source: 'NVMe Log 0x02', mask: 'DM_HEALTH_HAS_SPARE_THRESHOLD' },
-  { name: 'Media & Data Integrity Errors', source: 'NVMe Log 0x02', mask: 'DM_HEALTH_HAS_MEDIA_ERRORS' },
-  { name: 'Critical Warnings', source: 'NVMe Log 0x02', mask: 'DM_HEALTH_HAS_CRITICAL_WARNING' },
-  { name: 'Total Host Reads (512K units)', source: 'NVMe Log 0x02', mask: 'DM_HEALTH_HAS_HOST_READ_UNITS' },
-  { name: 'Total Host Writes (512K units)', source: 'NVMe Log 0x02', mask: 'DM_HEALTH_HAS_HOST_WRITE_UNITS' },
-  { name: 'SMART Predict Failure', source: 'IOCTL_STORAGE_PREDICT_FAILURE', mask: 'DM_HEALTH_HAS_SMART_PREDICTION' },
+const ATTRIBUTE_SPECS = [
+  { name: 'Temperature', nvme: 'Log Page 0x02 (Kelvin - 273)', ata: 'SMART ID 0xC2 / 0xBE', note: 'Monitors thermal throttling risk against configurable threshold.' },
+  { name: 'Power-On Hours', nvme: 'Log Page 0x02 (PowerOnHours)', ata: 'SMART ID 0x09', note: 'Cumulative operating time reported by the drive controller.' },
+  { name: 'Power Cycle Count', nvme: 'Log Page 0x02 (PowerCycle)', ata: 'SMART ID 0x0C', note: 'Total full power-on cycles.' },
+  { name: 'Percentage Used / Wear', nvme: 'Log Page 0x02 (PercentageUsed)', ata: 'SMART ID 0xE7 (100 - life left)', note: 'Manufacturer-estimated endurance consumption.' },
+  { name: 'Available Spare & Threshold', nvme: 'Log Page 0x02', ata: 'Not standardized', note: 'Flags when spare NAND blocks drop to replacement threshold.' },
+  { name: 'Media & Data Integrity Errors', nvme: 'Log Page 0x02 (MediaErrors)', ata: 'SMART ID 0xC6 (when exposed)', note: 'Device-reported unrecovered data integrity failures.' },
+  { name: 'Critical Warning Flags', nvme: 'Log Page 0x02 (CriticalWarning)', ata: 'IOCTL_STORAGE_PREDICT_FAILURE', note: 'Explicit controller-reported failure warnings.' },
+  { name: 'Host Reads & Host Writes', nvme: 'Log Page 0x02 (512K units)', ata: 'Vendor-specific', note: 'Lifetime host I/O volume.' },
 ];
 
 export function HealthView({ mode, onOpenCode, onNavigate }: HealthViewProps) {
   return (
-    <div className="space-y-6">
-      <section className="rounded border border-[#262B34] bg-[#13161B] p-5 space-y-3">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="space-y-1.5">
-            <h2 className="text-[16px] font-semibold text-[#F0F2F5]">
-              SMART &amp; NVMe Health Diagnostics Unavailable in This Host
-            </h2>
-            <p className="text-[13px] leading-relaxed text-[#9AA6B8] max-w-3xl">
-              {mode === 'simple'
-                ? 'Reading real drive health (temperature, wear percentage, spare blocks, and error counters) requires Windows running directly on physical storage hardware. DriveMedic never displays invented health scores or fake temperatures.'
-                : 'No Win32 handle to \\\\.\\PhysicalDriveN is accessible from this sandboxed Linux host, and neither smartctl nor nvme-cli are installed. On Windows 10/11 x64, DriveMedic.Native issues read-only IOCTL_STORAGE_QUERY_PROPERTY (NVMe Log Page 0x02) and IOCTL_STORAGE_PREDICT_FAILURE queries.'}
-            </p>
-            <div className="pt-2 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenCode('src/DriveMedic.Native/src/smart_nvme_reader.cpp');
-                  onNavigate('solution');
-                }}
-                className="inline-flex items-center gap-1.5 rounded border border-[#323946] bg-[#191D24] px-3 py-1.5 text-[12px] font-medium text-[#E6E9EE] hover:bg-[#222833] transition-colors cursor-pointer"
-              >
-                <FileCode2 className="h-3.5 w-3.5 text-[#60A5FA]" />
-                Inspect smart_nvme_reader.cpp
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className="space-y-4">
+      <div className="rounded border border-[#D8DEE6] bg-[#FFFBEB] border-l-0 px-4 py-3 text-[12.5px] text-[#78350F]">
+        <span className="font-semibold text-[#92400E]">Honest Telemetry Notice: </span>
+        Direct NVMe Log Page 0x02 and ATA SMART attribute queries require running the compiled{' '}
+        <span className="font-semibold">DriveMedic.App.exe</span> on Windows 10/11 x64 (Administrator recommended).
+        No simulated drive temperatures or health percentages are shown in this Linux sandbox.
+      </div>
 
-      <section className="rounded border border-[#262B34] bg-[#13161B]">
-        <div className="border-b border-[#262B34] px-5 py-4">
-          <h3 className="text-[14px] font-semibold text-[#F0F2F5]">
-            Implemented Native Health Attribute Contract
-          </h3>
-          <p className="text-[12px] text-[#8491A4] mt-0.5">
-            Each attribute is tracked by an explicit availability flag; unsupported fields remain null/unavailable.
-          </p>
+      <div className="rounded border border-[#D8DEE6] bg-white overflow-x-auto">
+        <div className="flex items-center justify-between border-b border-[#D8DEE6] bg-[#F4F6F9] px-4 py-2.5">
+          <span className="text-[13px] font-semibold text-[#1F2937]">
+            Supported SMART &amp; NVMe Health Contract ({mode === 'simple' ? 'Simple Mode' : 'Advanced Mode'})
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenCode('src/DriveMedic.Native/src/smart_nvme_reader.cpp');
+              onNavigate('solution');
+            }}
+            className="inline-flex items-center gap-1.5 rounded border border-[#C4CCD6] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#1F2937] hover:border-[#1A6FD4] hover:text-[#1A6FD4] cursor-pointer whitespace-nowrap"
+          >
+            <Code2 className="h-3.5 w-3.5" />
+            Inspect C++ Reader
+          </button>
         </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-[#262B34] bg-[#101318] text-[12px] text-[#8491A4]">
-                <th className="py-2.5 pl-5 pr-4 font-medium">Attribute</th>
-                <th className="py-2.5 pr-4 font-medium">Protocol / Source</th>
-                {mode === 'advanced' && <th className="py-2.5 pr-4 font-medium">ABI Availability Flag</th>}
-                <th className="py-2.5 pr-5 text-right font-medium">Current Host Reading</th>
+        <table className="w-full text-left border-collapse text-[12.5px]">
+          <thead>
+            <tr className="bg-[#F8FAFC] border-b border-[#D8DEE6] text-[#374151] font-semibold text-[11.5px]">
+              <th className="px-3.5 py-2.5 border-r border-[#E6EBF1]">Attribute</th>
+              <th className="px-3.5 py-2.5 border-r border-[#E6EBF1]">NVMe Source</th>
+              <th className="px-3.5 py-2.5 border-r border-[#E6EBF1]">ATA / SATA Source</th>
+              <th className="px-3.5 py-2.5">{mode === 'simple' ? 'Plain-Language Meaning' : 'Technical Notes'}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E6EBF1]">
+            {ATTRIBUTE_SPECS.map((row) => (
+              <tr key={row.name} className="hover:bg-[#F0F6FC]">
+                <td className="px-3.5 py-2 font-medium text-[#1F2937]">{row.name}</td>
+                <td className="px-3.5 py-2 font-mono text-[12px] text-[#1A6FD4]">{row.nvme}</td>
+                <td className="px-3.5 py-2 font-mono text-[12px] text-[#374151]">{row.ata}</td>
+                <td className="px-3.5 py-2 text-[#5F6B7A]">{row.note}</td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1E232B]">
-              {HEALTH_ATTRIBUTES.map((attr) => (
-                <tr key={attr.name} className="hover:bg-[#171B22]">
-                  <td className="py-2.5 pl-5 pr-4 text-[#E6E9EE]">{attr.name}</td>
-                  <td className="py-2.5 pr-4 text-[#94A0B2]">{attr.source}</td>
-                  {mode === 'advanced' && (
-                    <td className="py-2.5 pr-4 font-mono text-[11px] text-[#7A8596]">{attr.mask}</td>
-                  )}
-                  <td className="py-2.5 pr-5 text-right font-mono text-[12px] text-[#7A8596]">
-                    Unavailable
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="rounded border border-[#262B34] bg-[#13161B] p-5 space-y-2">
-        <h3 className="text-[14px] font-semibold text-[#F0F2F5]">USB Bridge Limitation Handling</h3>
-        <p className="text-[13px] leading-relaxed text-[#9AA6B8] max-w-3xl">
-          External SSDs and HDDs connected via USB-to-SATA or USB-to-NVMe bridges frequently block SMART or NVMe log page passthrough. When detected, the native engine sets <span className="font-mono text-[#CBD2DC]">is_usb_bridge_blocked = 1</span> and reports the exact reason instead of substituting blank or fabricated metrics.
-        </p>
-      </section>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

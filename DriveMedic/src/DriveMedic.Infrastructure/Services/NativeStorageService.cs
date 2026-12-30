@@ -28,16 +28,19 @@ public sealed class NativeStorageService : IStorageService
 
             var expectedDevSize = (uint)Marshal.SizeOf<DmDeviceInfo>();
             var expectedHealthSize = (uint)Marshal.SizeOf<DmHealthInfo>();
+            var expectedPartSize = (uint)Marshal.SizeOf<DmPartitionInfo>();
+            var actualPartSize = NativeStorageInterop.dm_get_partition_struct_size();
             if (abi.AbiMajor != NativeConstants.ExpectedAbiMajor ||
                 abi.DeviceInfoStructSize != expectedDevSize ||
-                abi.HealthInfoStructSize != expectedHealthSize)
+                abi.HealthInfoStructSize != expectedHealthSize ||
+                actualPartSize != expectedPartSize)
             {
                 return new NativeEngineStatus(
                     false,
                     abi.PlatformIsWindows == 1,
                     abi.AbiMajor,
                     abi.AbiMinor,
-                    $"ABI mismatch detected (DLL major={abi.AbiMajor}, dev={abi.DeviceInfoStructSize}/{expectedDevSize}, health={abi.HealthInfoStructSize}/{expectedHealthSize}).");
+                    $"ABI mismatch detected (DLL major={abi.AbiMajor}, dev={abi.DeviceInfoStructSize}/{expectedDevSize}, health={abi.HealthInfoStructSize}/{expectedHealthSize}, part={actualPartSize}/{expectedPartSize}).");
             }
 
             return new NativeEngineStatus(
@@ -56,6 +59,16 @@ public sealed class NativeStorageService : IStorageService
         {
             return new NativeEngineStatus(false, OperatingSystem.IsWindows(), 0, 0,
                 $"Native DLL architecture mismatch (requires x64): {ex.Message}");
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            return new NativeEngineStatus(false, OperatingSystem.IsWindows(), 0, 0,
+                $"Native DLL export mismatch: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            return new NativeEngineStatus(false, OperatingSystem.IsWindows(), 0, 0,
+                $"Native engine initialization error: {ex.Message}");
         }
     }
 
@@ -111,6 +124,77 @@ public sealed class NativeStorageService : IStorageService
             return status == 0
                 ? StorageOperationResult<DeviceHealthDiagnostics>.Ok(health)
                 : StorageOperationResult<DeviceHealthDiagnostics>.Fail(status, ReadLastError(status));
+        }, ct);
+    }
+
+    public Task<StorageOperationResult<DiskLayoutInfo>> GetDiskLayoutAsync(uint deviceNumber, ulong totalCapacityBytes, CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!_status.IsAvailable)
+                return StorageOperationResult<DiskLayoutInfo>.Fail(-8, _status.Message);
+
+            var buffer = new DmPartitionInfo[128];
+            var status = NativeStorageInterop.dm_get_disk_layout(deviceNumber, buffer, (uint)buffer.Length, out var count, out var styleCode);
+            if (status != 0)
+                return StorageOperationResult<DiskLayoutInfo>.Fail(status, ReadLastError(status));
+
+            var style = Enum.IsDefined(typeof(PartitionStyleKind), (int)styleCode)
+                ? (PartitionStyleKind)styleCode
+                : PartitionStyleKind.Raw;
+
+            var parts = new List<DiskPartitionInfo>((int)count);
+            for (var i = 0; i < count; i++)
+            {
+                var raw = buffer[i];
+                var label = raw.PartitionStyle == 1
+                    ? (!string.IsNullOrWhiteSpace(raw.GptName) ? raw.GptName : DriveMedic.Core.Services.PartitionTableParser.DescribeGptTypeGuid(raw.GptTypeGuid))
+                    : DriveMedic.Core.Services.PartitionTableParser.DescribeMbrType((byte)raw.MbrPartitionType);
+
+                parts.Add(new DiskPartitionInfo
+                {
+                    PartitionNumber = raw.PartitionNumber,
+                    Style = style,
+                    MbrType = (byte)raw.MbrPartitionType,
+                    IsBootable = raw.IsBootable == 1,
+                    IsRecognized = raw.IsRecognized == 1,
+                    StartingOffsetBytes = raw.StartingOffsetBytes,
+                    LengthBytes = raw.LengthBytes,
+                    GptTypeGuid = raw.GptTypeGuid ?? string.Empty,
+                    Label = label,
+                    FileSystem = raw.PartitionStyle == 0 ? DriveMedic.Core.Services.PartitionTableParser.DescribeMbrType((byte)raw.MbrPartitionType) : "Unknown"
+                });
+            }
+
+            var withGaps = DriveMedic.Core.Services.PartitionTableParser.FillUnallocatedGaps(parts, totalCapacityBytes);
+            return StorageOperationResult<DiskLayoutInfo>.Ok(new DiskLayoutInfo
+            {
+                DeviceNumber = deviceNumber,
+                Style = style,
+                TotalCapacityBytes = totalCapacityBytes,
+                Partitions = withGaps
+            });
+        }, ct);
+    }
+
+    public Task<StorageOperationResult<byte[]>> ReadSectorsReadOnlyAsync(uint deviceNumber, ulong byteOffset, uint byteCount, CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!_status.IsAvailable)
+                return StorageOperationResult<byte[]>.Fail(-8, _status.Message);
+
+            var buffer = new byte[byteCount];
+            var status = NativeStorageInterop.dm_read_sectors_readonly(deviceNumber, byteOffset, byteCount, buffer, out var read);
+            if (status != 0)
+                return StorageOperationResult<byte[]>.Fail(status, ReadLastError(status));
+
+            if (read < byteCount)
+                Array.Resize(ref buffer, (int)read);
+
+            return StorageOperationResult<byte[]>.Ok(buffer);
         }, ct);
     }
 

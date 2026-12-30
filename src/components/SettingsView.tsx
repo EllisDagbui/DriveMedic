@@ -1,177 +1,157 @@
 import { useEffect, useState } from 'react';
-import { Check, Save } from 'lucide-react';
+import { formatBytes } from '../utils/storageFormatters';
 import type { DriveMedicSettings, EnvironmentReport } from '../types/drivemedic';
 
 interface SettingsViewProps {
   settings: DriveMedicSettings;
   environment: EnvironmentReport | null;
   saving: boolean;
-  onSave: (next: DriveMedicSettings) => Promise<void>;
+  onSave: (next: DriveMedicSettings) => void;
 }
 
 export function SettingsView({ settings, environment, saving, onSave }: SettingsViewProps) {
   const [draft, setDraft] = useState<DriveMedicSettings>(settings);
-  const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await onSave(draft);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2200);
-  };
-
   return (
-    <div className="space-y-6">
-      <form onSubmit={handleSubmit} className="rounded border border-[#262B34] bg-[#13161B] divide-y divide-[#262B34]">
-        <div className="px-5 py-4 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-[16px] font-semibold text-[#F0F2F5]">Application &amp; Safety Settings</h2>
-            <p className="text-[12px] text-[#8491A4] mt-0.5">
-              Saved directly to disk and applied across reloads.
-            </p>
-          </div>
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-2 rounded bg-[#2563EB] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {savedNotice ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
-            {saving ? 'Saving…' : savedNotice ? 'Saved' : 'Save Settings'}
-          </button>
+    <div className="space-y-4">
+      <div className="rounded border border-[#D8DEE6] bg-white p-5 space-y-4">
+        <div>
+          <h2 className="text-[14.5px] font-semibold text-[#1F2937]">
+            Operating Mode, Privacy &amp; Thermal Thresholds
+          </h2>
+          <p className="text-[12px] text-[#5F6B7A]">
+            Preferences are persisted locally in <code className="font-mono">.drivemedic/settings.json</code>.
+          </p>
         </div>
 
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
-          <label className="block space-y-1.5">
-            <span className="text-[13px] font-medium text-[#E6E9EE]">Default Operating Mode</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+          <div>
+            <label className="block text-[12px] font-medium text-[#374151] mb-1">Operating Mode</label>
             <select
               value={draft.mode}
-              onChange={(e) => setDraft({ ...draft, mode: e.target.value === 'advanced' ? 'advanced' : 'simple' })}
-              className="w-full rounded border border-[#2F3643] bg-[#0D0F12] px-3 py-2 text-[13px] text-[#E6E9EE] focus:border-[#3B82F6] focus:outline-none"
+              onChange={(e) => setDraft({ ...draft, mode: e.target.value as DriveMedicSettings['mode'] })}
+              className="w-full rounded border border-[#C4CCD6] bg-white px-3 py-1.5 text-[12.5px] text-[#1F2937]"
             >
-              <option value="simple">Simple Mode (Guided, safe defaults)</option>
-              <option value="advanced">Advanced Mode (Technician diagnostics)</option>
+              <option value="simple">Simple Mode (Guided &amp; safe)</option>
+              <option value="advanced">Advanced Mode (Technician raw data)</option>
             </select>
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="text-[13px] font-medium text-[#E6E9EE]">Minimum Log Level</span>
-            <select
-              value={draft.minimumLogLevel}
-              onChange={(e) => {
-                const v = e.target.value;
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium text-[#374151] mb-1">
+              Temperature Warning Threshold (°C)
+            </label>
+            <input
+              type="number"
+              min={35}
+              max={90}
+              value={draft.temperatureWarningCelsius}
+              onChange={(e) =>
                 setDraft({
                   ...draft,
-                  minimumLogLevel: v === 'Warning' || v === 'Error' ? v : 'Information',
-                });
-              }}
-              className="w-full rounded border border-[#2F3643] bg-[#0D0F12] px-3 py-2 text-[13px] text-[#E6E9EE] focus:border-[#3B82F6] focus:outline-none"
+                  temperatureWarningCelsius: Number(e.target.value),
+                })
+              }
+              onBlur={() =>
+                setDraft((d) => ({
+                  ...d,
+                  temperatureWarningCelsius: Math.min(90, Math.max(35, Number.isFinite(d.temperatureWarningCelsius) ? Math.round(d.temperatureWarningCelsius) : 60)),
+                }))
+              }
+              className="w-full rounded border border-[#C4CCD6] bg-white px-3 py-1.5 text-[12.5px] text-[#1F2937] tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium text-[#374151] mb-1">Minimum Log Level</label>
+            <select
+              value={draft.minimumLogLevel}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  minimumLogLevel: e.target.value as DriveMedicSettings['minimumLogLevel'],
+                })
+              }
+              className="w-full rounded border border-[#C4CCD6] bg-white px-3 py-1.5 text-[12.5px] text-[#1F2937]"
             >
               <option value="Information">Information</option>
               <option value="Warning">Warning</option>
               <option value="Error">Error</option>
             </select>
-          </label>
+          </div>
         </div>
 
-        <div className="p-5 space-y-4">
-          <label className="flex items-start gap-3 cursor-pointer">
+        <div className="space-y-2.5 pt-2">
+          <label className="flex items-center gap-2 text-[12.5px] text-[#374151] cursor-pointer">
             <input
               type="checkbox"
               checked={draft.maskSerialNumbers}
               onChange={(e) => setDraft({ ...draft, maskSerialNumbers: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-[#3A4352] bg-[#0D0F12] accent-[#2563EB]"
+              className="accent-[#1A6FD4]"
             />
-            <div>
-              <div className="text-[13px] font-medium text-[#E6E9EE]">Mask device serial numbers</div>
-              <div className="text-[12px] text-[#8491A4]">
-                Redacts serial prefixes in screenshots, reports, and shared diagnostic summaries.
-              </div>
-            </div>
+            Mask device serial numbers in tables and exported reports
           </label>
-
-          <label className="flex items-start gap-3 cursor-pointer">
+          <label className="flex items-center gap-2 text-[12.5px] text-[#374151] cursor-pointer">
             <input
               type="checkbox"
               checked={draft.confirmBeforeAnyWrite}
               onChange={(e) => setDraft({ ...draft, confirmBeforeAnyWrite: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-[#3A4352] bg-[#0D0F12] accent-[#2563EB]"
+              className="accent-[#1A6FD4]"
             />
-            <div>
-              <div className="text-[13px] font-medium text-[#E6E9EE]">
-                Require explicit confirmation before any write operation
-              </div>
-              <div className="text-[12px] text-[#8491A4]">
-                Prevents accidental formatting, partition modification, or capacity write tests without verifying the exact physical drive.
-              </div>
-            </div>
+            Require explicit confirmation before any write operation
           </label>
-
-          <label className="flex items-start gap-3 cursor-pointer">
+          <label className="flex items-center gap-2 text-[12.5px] text-[#374151] cursor-pointer">
             <input
               type="checkbox"
               checked={draft.recommendImagingBeforeRepair}
               onChange={(e) => setDraft({ ...draft, recommendImagingBeforeRepair: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-[#3A4352] bg-[#0D0F12] accent-[#2563EB]"
+              className="accent-[#1A6FD4]"
             />
-            <div>
-              <div className="text-[13px] font-medium text-[#E6E9EE]">
-                Recommend disk imaging before intensive repair or recovery
-              </div>
-              <div className="text-[12px] text-[#8491A4]">
-                Advises capturing a read-only sector image when media errors or unstable communication are detected.
-              </div>
-            </div>
+            Recommend disk imaging before repair or recovery operations
           </label>
         </div>
-      </form>
 
-      {/* Complete Environment Toolchain Matrix */}
-      <section className="rounded border border-[#262B34] bg-[#13161B]">
-        <div className="border-b border-[#262B34] px-5 py-4">
-          <h3 className="text-[15px] font-semibold text-[#F0F2F5]">Complete Environment Toolchain Inspection</h3>
-          <p className="text-[12px] text-[#8491A4] mt-0.5">
-            Live probe of compilers, SDKs, database utilities, and diagnostic binaries on this host.
-          </p>
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={() =>
+              onSave({
+                ...draft,
+                temperatureWarningCelsius: Math.min(90, Math.max(35, Number.isFinite(draft.temperatureWarningCelsius) ? Math.round(draft.temperatureWarningCelsius) : 60)),
+              })
+            }
+            disabled={saving}
+            className="rounded bg-[#1A6FD4] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#155BB0] disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? 'Saving…' : 'Save Settings'}
+          </button>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-[#262B34] bg-[#101318] text-[12px] text-[#8491A4]">
-                <th className="py-2.5 pl-5 pr-4 font-medium">Tool</th>
-                <th className="py-2.5 pr-4 font-medium">Category</th>
-                <th className="py-2.5 pr-4 font-medium">Status</th>
-                <th className="py-2.5 pr-5 font-medium">Version / Path</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1E232B]">
-              {(environment?.tools ?? []).map((tool) => (
-                <tr key={tool.name} className="hover:bg-[#171B22]">
-                  <td className="py-2.5 pl-5 pr-4 font-mono text-[12px] text-[#E6E9EE]">{tool.name}</td>
-                  <td className="py-2.5 pr-4 text-[#9AA6B8]">{tool.category}</td>
-                  <td
-                    className={`py-2.5 pr-4 font-medium ${
-                      tool.installed
-                        ? 'text-emerald-400'
-                        : tool.requiredForWindowsBuild
-                          ? 'text-amber-400'
-                          : 'text-[#7A8596]'
-                    }`}
-                  >
-                    {tool.installed ? 'Installed' : tool.requiredForWindowsBuild ? 'Missing (Required)' : 'Missing'}
-                  </td>
-                  <td className="py-2.5 pr-5 font-mono text-[11px] text-[#7A8596]">
-                    {tool.installed ? tool.version || tool.path || 'Installed' : 'Not found in PATH'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      </div>
+
+      {environment && (
+        <div className="rounded border border-[#D8DEE6] bg-[#F8FAFC] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+          <div>
+            <div className="text-[#5F6B7A]">Host OS</div>
+            <div className="font-medium text-[#1F2937]">{environment.osPrettyName}</div>
+          </div>
+          <div>
+            <div className="text-[#5F6B7A]">Architecture</div>
+            <div className="font-mono text-[#1F2937]">{environment.arch} ({environment.cpuCores} cores)</div>
+          </div>
+          <div>
+            <div className="text-[#5F6B7A]">Memory Total</div>
+            <div className="font-mono text-[#1F2937] tabular-nums">{formatBytes(environment.memoryTotalBytes)}</div>
+          </div>
+          <div>
+            <div className="text-[#5F6B7A]">Windows Build Target</div>
+            <div className="font-medium text-[#1F2937]">
+              {environment.isWindowsHost ? 'Native Win32' : 'Cross-host (GitHub Actions)'}
+            </div>
+          </div>
         </div>
-      </section>
+      )}
     </div>
   );
 }

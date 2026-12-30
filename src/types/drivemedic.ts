@@ -9,6 +9,7 @@ export type NavSectionId =
   | 'fs-repair'
   | 'recovery'
   | 'partitions'
+  | 'surface'
   | 'imaging'
   | 'solution'
   | 'reports'
@@ -84,6 +85,7 @@ export interface NativeAbiTestResult {
     DmAbiInfo: number | null;
     DmDeviceInfo: number | null;
     DmHealthInfo: number | null;
+    DmPartitionInfo: number | null;
   };
   checks: { name: string; passed: boolean }[];
   lastErrorMessage: string;
@@ -101,7 +103,14 @@ export interface SolutionFileEntry {
 export interface HistoryEntry {
   id: string;
   timestampUtc: string;
-  operationType: 'EnvironmentProbe' | 'StorageEnumeration' | 'NativeAbiTest' | 'SettingsUpdated' | 'SolutionExport';
+  operationType:
+    | 'EnvironmentProbe'
+    | 'StorageEnumeration'
+    | 'NativeAbiTest'
+    | 'SettingsUpdated'
+    | 'SolutionExport'
+    | 'Benchmark'
+    | 'IntegrityVerify';
   target: string;
   outcome: 'Succeeded' | 'Unavailable' | 'Failed';
   wasReadOnly: boolean;
@@ -114,4 +123,36 @@ export interface DriveMedicSettings {
   confirmBeforeAnyWrite: boolean;
   recommendImagingBeforeRepair: boolean;
   minimumLogLevel: 'Information' | 'Warning' | 'Error';
+  temperatureWarningCelsius: number;
+}
+
+export interface BenchmarkSample {
+  elapsedSec: number;
+  throughputMBps: number;
+  phase: 'Write' | 'Read';
+}
+
+export interface BenchmarkRunResponse {
+  executedAtUtc: string;
+  targetPath: string;
+  sizeMb: number;
+  seqWriteMBps: number | null;
+  seqReadMBps: number;
+  avgLatencyMs: number;
+  cleanedUp: boolean;
+  samples: BenchmarkSample[];
+  note: string;
+  historyEntry?: HistoryEntry;
+}
+
+export interface IntegrityRunResponse {
+  executedAtUtc: string;
+  targetPath: string;
+  testedBytes: number;
+  verifiedBytes: number;
+  mismatchBlocks: number;
+  cleanedUp: boolean;
+  sha256Prefix: string;
+  note: string;
+  historyEntry?: HistoryEntry;
 }

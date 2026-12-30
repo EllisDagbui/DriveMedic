@@ -32,6 +32,7 @@ const DEFAULT_SETTINGS: DriveMedicSettings = {
   confirmBeforeAnyWrite: true,
   recommendImagingBeforeRepair: true,
   minimumLogLevel: 'Information',
+  temperatureWarningCelsius: 60,
 };
 
 function ensureStateDir() {
@@ -54,6 +55,12 @@ function readSettings(): DriveMedicSettings {
         typeof raw.recommendImagingBeforeRepair === 'boolean' ? raw.recommendImagingBeforeRepair : true,
       minimumLogLevel:
         raw.minimumLogLevel === 'Warning' || raw.minimumLogLevel === 'Error' ? raw.minimumLogLevel : 'Information',
+      temperatureWarningCelsius:
+        typeof raw.temperatureWarningCelsius === 'number' &&
+        raw.temperatureWarningCelsius >= 35 &&
+        raw.temperatureWarningCelsius <= 90
+          ? Math.round(raw.temperatureWarningCelsius)
+          : 60,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -302,7 +309,7 @@ function runNativeAbiSelfTest(): NativeAbiTestResult {
       if (line.startsWith('[FAIL] ')) checks.push({ name: line.slice(7).trim(), passed: false });
     }
 
-    const sizeMatch = rawOutput.match(/DmAbiInfo=(\d+)\s+DmDeviceInfo=(\d+)\s+DmHealthInfo=(\d+)/);
+    const sizeMatch = rawOutput.match(/DmAbiInfo=(\d+)\s+DmDeviceInfo=(\d+)\s+DmHealthInfo=(\d+)(?:\s+DmPartitionInfo=(\d+))?/);
     const errMatch = rawOutput.match(/LAST_ERROR:\s*(.+)/);
     const passMatch = rawOutput.match(/TOTAL_PASSED:\s*(\d+)/);
 
@@ -317,6 +324,7 @@ function runNativeAbiSelfTest(): NativeAbiTestResult {
         DmAbiInfo: sizeMatch ? Number(sizeMatch[1]) : null,
         DmDeviceInfo: sizeMatch ? Number(sizeMatch[2]) : null,
         DmHealthInfo: sizeMatch ? Number(sizeMatch[3]) : null,
+        DmPartitionInfo: sizeMatch?.[4] ? Number(sizeMatch[4]) : null,
       },
       checks,
       lastErrorMessage: errMatch ? errMatch[1].trim() : '',
@@ -334,7 +342,7 @@ function runNativeAbiSelfTest(): NativeAbiTestResult {
       succeeded: false,
       exitCode: typeof e.status === 'number' ? e.status : 1,
       passedCount: 0,
-      structSizes: { DmAbiInfo: null, DmDeviceInfo: null, DmHealthInfo: null },
+      structSizes: { DmAbiInfo: null, DmDeviceInfo: null, DmHealthInfo: null, DmPartitionInfo: null },
       checks: [],
       lastErrorMessage: 'Native ABI self-test compilation or execution failed.',
       rawOutput: combined,
@@ -434,7 +442,13 @@ async function startServer() {
       res.status(404).json({ error: 'File not found.' });
       return;
     }
-    const stat = fs.statSync(resolved);
+    const realRoot = fs.realpathSync(SOLUTION_DIR);
+    const realResolved = fs.realpathSync(resolved);
+    if (!realResolved.startsWith(realRoot + path.sep)) {
+      res.status(400).json({ error: 'Invalid file path.' });
+      return;
+    }
+    const stat = fs.statSync(realResolved);
     if (!stat.isFile() || stat.size > 512 * 1024) {
       res.status(400).json({ error: 'File cannot be previewed.' });
       return;
@@ -443,7 +457,7 @@ async function startServer() {
       path: requested,
       language: inferLanguageFromPath(requested),
       sizeBytes: stat.size,
-      content: fs.readFileSync(resolved, 'utf8'),
+      content: fs.readFileSync(realResolved, 'utf8'),
     });
   });
 
@@ -491,6 +505,12 @@ async function startServer() {
         body.minimumLogLevel === 'Error'
           ? body.minimumLogLevel
           : current.minimumLogLevel,
+      temperatureWarningCelsius:
+        typeof body.temperatureWarningCelsius === 'number' &&
+        body.temperatureWarningCelsius >= 35 &&
+        body.temperatureWarningCelsius <= 90
+          ? Math.round(body.temperatureWarningCelsius)
+          : current.temperatureWarningCelsius,
     };
     saveSettings(updated);
     appendHistory({
@@ -498,9 +518,247 @@ async function startServer() {
       target: 'AppSettings',
       outcome: 'Succeeded',
       wasReadOnly: true,
-      summary: `Mode=${updated.mode}, MaskSerials=${updated.maskSerialNumbers}, ConfirmBeforeWrite=${updated.confirmBeforeAnyWrite}, LogLevel=${updated.minimumLogLevel}.`,
+      summary: `Mode=${updated.mode}, MaskSerials=${updated.maskSerialNumbers}, TempWarn=${updated.temperatureWarningCelsius}C, LogLevel=${updated.minimumLogLevel}.`,
     });
     res.json(updated);
+  });
+
+  app.post('/api/benchmark/run', (req, res) => {
+    const reqSize = Number(req.body?.sizeMb);
+    const sizeMb = [8, 16, 32, 64].includes(reqSize) ? reqSize : 16;
+    const includeWrite = req.body?.includeWrite !== false;
+    const blockBytes = 1024 * 1024;
+    const tempFile = path.join(os.tmpdir(), `.drivemedic-bench-${crypto.randomUUID()}.tmp`);
+    const samples: Array<{ elapsedSec: number; throughputMBps: number; phase: 'Write' | 'Read' }> = [];
+    const block = crypto.randomBytes(blockBytes);
+    let seqWriteMBps: number | null = null;
+    let seqReadMBps = 0;
+    let avgLatencyMs = 0;
+    let cleanedUp = false;
+    const t0 = process.hrtime.bigint();
+
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(tempFile, 'w+');
+      const wStart = process.hrtime.bigint();
+      let written = 0;
+      for (let i = 0; i < sizeMb; i++) {
+        fs.writeSync(fd, block, 0, blockBytes, i * blockBytes);
+        written += blockBytes;
+        const elapsedSec = Number(process.hrtime.bigint() - wStart) / 1e9;
+        if (includeWrite) {
+          samples.push({
+            elapsedSec: Number((Number(process.hrtime.bigint() - t0) / 1e9).toFixed(3)),
+            throughputMBps: Number(((written / (1024 * 1024)) / Math.max(0.001, elapsedSec)).toFixed(1)),
+            phase: 'Write',
+          });
+        }
+      }
+      fs.fsyncSync(fd);
+      if (includeWrite) {
+        const wTotal = Number(process.hrtime.bigint() - wStart) / 1e9;
+        seqWriteMBps = Number((sizeMb / Math.max(0.001, wTotal)).toFixed(1));
+      }
+
+      const rBuf = Buffer.allocUnsafe(blockBytes);
+      const rStart = process.hrtime.bigint();
+      const lats: number[] = [];
+      for (let i = 0; i < sizeMb; i++) {
+        const s0 = process.hrtime.bigint();
+        fs.readSync(fd, rBuf, 0, blockBytes, i * blockBytes);
+        lats.push(Number(process.hrtime.bigint() - s0) / 1e6);
+        const rElapsed = Number(process.hrtime.bigint() - rStart) / 1e9;
+        samples.push({
+          elapsedSec: Number((Number(process.hrtime.bigint() - t0) / 1e9).toFixed(3)),
+          throughputMBps: Number(((i + 1) / Math.max(0.001, rElapsed)).toFixed(1)),
+          phase: 'Read',
+        });
+      }
+      const rTotal = Number(process.hrtime.bigint() - rStart) / 1e9;
+      seqReadMBps = Number((sizeMb / Math.max(0.001, rTotal)).toFixed(1));
+      avgLatencyMs = Number((lats.reduce((a, b) => a + b, 0) / Math.max(1, lats.length)).toFixed(2));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Benchmark failed' });
+      return;
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch { /* already closed */ }
+      }
+      try {
+        if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
+        cleanedUp = !fs.existsSync(tempFile);
+      } catch {
+        cleanedUp = false;
+      }
+    }
+
+    const note = 'Measured on a dedicated temporary file inside the Linux container /tmp filesystem (not raw Windows NVMe/SATA hardware).';
+    const historyEntry = appendHistory({
+      operationType: 'Benchmark',
+      target: os.tmpdir(),
+      outcome: 'Succeeded',
+      wasReadOnly: false,
+      summary: `Temp-file benchmark (${sizeMb} MiB): Read ${seqReadMBps} MB/s${seqWriteMBps !== null ? `, Write ${seqWriteMBps} MB/s` : ''}, Avg ${avgLatencyMs} ms. Cleaned up: ${cleanedUp ? 'Yes' : 'No'}.`,
+    });
+
+    res.json({
+      executedAtUtc: new Date().toISOString(),
+      targetPath: os.tmpdir(),
+      sizeMb,
+      seqWriteMBps,
+      seqReadMBps,
+      avgLatencyMs,
+      cleanedUp,
+      samples,
+      note,
+      historyEntry,
+    });
+  });
+
+  app.post('/api/integrity/run', (req, res) => {
+    const reqSize = Number(req.body?.sizeMb);
+    const sizeMb = [4, 8, 16, 32].includes(reqSize) ? reqSize : 8;
+    const blockBytes = 1024 * 1024;
+    const tempFile = path.join(os.tmpdir(), `.drivemedic-verify-${crypto.randomUUID()}.tmp`);
+    const hash = crypto.createHash('sha256');
+    const blocks: Buffer[] = [];
+    let mismatchBlocks = 0;
+    let verifiedBytes = 0;
+    let cleanedUp = false;
+
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(tempFile, 'w+');
+      for (let i = 0; i < sizeMb; i++) {
+        const b = crypto.randomBytes(blockBytes);
+        blocks.push(b);
+        hash.update(b);
+        fs.writeSync(fd, b, 0, blockBytes, i * blockBytes);
+      }
+      fs.fsyncSync(fd);
+
+      const readBack = Buffer.allocUnsafe(blockBytes);
+      for (let i = 0; i < sizeMb; i++) {
+        const n = fs.readSync(fd, readBack, 0, blockBytes, i * blockBytes);
+        if (n === blockBytes && readBack.equals(blocks[i])) {
+          verifiedBytes += blockBytes;
+        } else {
+          mismatchBlocks++;
+        }
+      }
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Integrity check failed' });
+      return;
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch { /* already closed */ }
+      }
+      try {
+        if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
+        cleanedUp = !fs.existsSync(tempFile);
+      } catch {
+        cleanedUp = false;
+      }
+    }
+
+    const testedBytes = sizeMb * blockBytes;
+    const sha256Prefix = hash.digest('hex').slice(0, 16).toUpperCase();
+    const note = `Scope: verified ${sizeMb} MiB in ${os.tmpdir()}. Remaining container storage capacity is unverified.`;
+    const historyEntry = appendHistory({
+      operationType: 'IntegrityVerify',
+      target: os.tmpdir(),
+      outcome: mismatchBlocks === 0 ? 'Succeeded' : 'Failed',
+      wasReadOnly: false,
+      summary: `Integrity check (${sizeMb} MiB): ${mismatchBlocks === 0 ? '0 mismatches' : `${mismatchBlocks} mismatch(es)`}, SHA-256 ${sha256Prefix}…. Cleaned up: ${cleanedUp ? 'Yes' : 'No'}.`,
+    });
+
+    res.json({
+      executedAtUtc: new Date().toISOString(),
+      targetPath: os.tmpdir(),
+      testedBytes,
+      verifiedBytes,
+      mismatchBlocks,
+      cleanedUp,
+      sha256Prefix,
+      note,
+      historyEntry,
+    });
+  });
+
+  app.get('/api/reports/export', (req, res) => {
+    const format = String(req.query.format ?? 'txt').toLowerCase();
+    const env = probeEnvironment();
+    const storage = probeStorage();
+    const history = readHistory();
+
+    if (format === 'csv') {
+      const esc = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+      const rows = [
+        'TimestampUtc,OperationType,Target,Outcome,ReadOnly,Summary',
+        ...history.map((h) =>
+          [h.timestampUtc, h.operationType, h.target, h.outcome, String(h.wasReadOnly), h.summary].map(esc).join(','),
+        ),
+      ];
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="drivemedic-history.csv"');
+      res.send(rows.join('\n'));
+      return;
+    }
+
+    if (format === 'json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="drivemedic-report.json"');
+      res.send(JSON.stringify({ generatedAtUtc: new Date().toISOString(), environment: env, storage, history }, null, 2));
+      return;
+    }
+
+    const lines = [
+      'DRIVEMEDIC DIAGNOSTIC REPORT',
+      `Generated (UTC): ${new Date().toISOString()}`,
+      `Host: ${env.hostname} (${env.osPrettyName})`,
+      `Mounted Volumes: ${storage.volumes.length} | Physical Block Devices: ${storage.physicalDevices.length}`,
+      '',
+      'VOLUMES:',
+      ...storage.volumes.map(
+        (v) => `- ${v.mountPoint} (${v.fsType}) | ${v.usedPercent}% used | ${v.isReadOnly ? 'RO' : 'RW'} | ${v.source}`,
+      ),
+      '',
+      'OPERATION HISTORY:',
+      ...history.slice(0, 40).map(
+        (h) => `[${h.timestampUtc}] ${h.operationType} | ${h.outcome} | ${h.summary}`,
+      ),
+    ];
+
+    if (format === 'pdf') {
+      const clean = (s: string) =>
+        s.replace(/[^\x20-\x7E]/g, ' ').slice(0, 96).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+      const streamLines = ['BT', '/F1 9 Tf', '40 755 Td', '13 TL', ...lines.slice(0, 52).map((l) => `(${clean(l)}) Tj T*`), 'ET'].join('\n');
+      const objs = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [4 0 R] /Count 1 >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>',
+        `<< /Length ${Buffer.byteLength(streamLines, 'ascii')} >>\nstream\n${streamLines}\nendstream`,
+      ];
+      let pdf = '%PDF-1.4\n';
+      const offsets = [0];
+      for (let i = 0; i < objs.length; i++) {
+        offsets.push(Buffer.byteLength(pdf, 'ascii'));
+        pdf += `${i + 1} 0 obj\n${objs[i]}\nendobj\n`;
+      }
+      const xref = Buffer.byteLength(pdf, 'ascii');
+      pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+      for (let i = 1; i <= objs.length; i++) pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+      pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="drivemedic-report.pdf"');
+      res.send(Buffer.from(pdf, 'ascii'));
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="drivemedic-report.txt"');
+    res.send(lines.join('\n'));
   });
 
   app.get('/api/history', (_req, res) => {

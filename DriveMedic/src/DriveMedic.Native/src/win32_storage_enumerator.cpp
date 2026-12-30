@@ -47,9 +47,12 @@ struct UniqueHandle {
     bool valid() const { return value != INVALID_HANDLE_VALUE && value != nullptr; }
 };
 
-std::string trim_ascii(const char* src) {
-    if (!src) return {};
-    std::string s(src);
+std::string trim_ascii_bounded(const uint8_t* base, DWORD offset, DWORD total_bytes) {
+    if (!base || offset == 0 || offset >= total_bytes) return {};
+    const char* src = reinterpret_cast<const char*>(base + offset);
+    const size_t max_len = static_cast<size_t>(total_bytes - offset);
+    const size_t len = ::strnlen(src, max_len);
+    std::string s(src, len);
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
     size_t start = 0;
     while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
@@ -116,19 +119,19 @@ bool query_storage_descriptor(HANDLE handle, DmDeviceInfo& info) {
 
     if (desc->VendorIdOffset != 0 && desc->VendorIdOffset < returned) {
         copy_cstr(info.vendor, sizeof(info.vendor),
-                  trim_ascii(reinterpret_cast<const char*>(buffer.data() + desc->VendorIdOffset)));
+                  trim_ascii_bounded(buffer.data(), desc->VendorIdOffset, returned));
     }
     if (desc->ProductIdOffset != 0 && desc->ProductIdOffset < returned) {
         copy_cstr(info.model, sizeof(info.model),
-                  trim_ascii(reinterpret_cast<const char*>(buffer.data() + desc->ProductIdOffset)));
+                  trim_ascii_bounded(buffer.data(), desc->ProductIdOffset, returned));
     }
     if (desc->ProductRevisionOffset != 0 && desc->ProductRevisionOffset < returned) {
         copy_cstr(info.firmware_revision, sizeof(info.firmware_revision),
-                  trim_ascii(reinterpret_cast<const char*>(buffer.data() + desc->ProductRevisionOffset)));
+                  trim_ascii_bounded(buffer.data(), desc->ProductRevisionOffset, returned));
     }
     if (desc->SerialNumberOffset != 0 && desc->SerialNumberOffset < returned) {
         copy_cstr(info.serial_number, sizeof(info.serial_number),
-                  trim_ascii(reinterpret_cast<const char*>(buffer.data() + desc->SerialNumberOffset)));
+                  trim_ascii_bounded(buffer.data(), desc->SerialNumberOffset, returned));
     }
     return true;
 }
@@ -156,19 +159,20 @@ void query_seek_penalty(HANDLE handle, DmDeviceInfo& info) {
 }
 
 void query_geometry_and_alignment(HANDLE handle, DmDeviceInfo& info) {
-    DISK_GEOMETRY_EX geom{};
+    std::vector<uint8_t> geom_buf(256, 0);
     DWORD returned = 0;
     if (DeviceIoControl(
             handle,
             IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
             nullptr,
             0,
-            &geom,
-            sizeof(geom),
+            geom_buf.data(),
+            static_cast<DWORD>(geom_buf.size()),
             &returned,
-            nullptr)) {
-        info.total_capacity_bytes = static_cast<uint64_t>(geom.DiskSize.QuadPart);
-        info.logical_sector_size = geom.Geometry.BytesPerSector;
+            nullptr) && returned >= sizeof(DISK_GEOMETRY_EX)) {
+        const auto* geom = reinterpret_cast<const DISK_GEOMETRY_EX*>(geom_buf.data());
+        info.total_capacity_bytes = static_cast<uint64_t>(geom->DiskSize.QuadPart);
+        info.logical_sector_size = geom->Geometry.BytesPerSector;
     }
 
     STORAGE_PROPERTY_QUERY align_query{};
@@ -176,6 +180,7 @@ void query_geometry_and_alignment(HANDLE handle, DmDeviceInfo& info) {
     align_query.QueryType = PropertyStandardQuery;
 
     STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR align{};
+    DWORD align_returned = 0;
     if (DeviceIoControl(
             handle,
             IOCTL_STORAGE_QUERY_PROPERTY,
@@ -183,10 +188,12 @@ void query_geometry_and_alignment(HANDLE handle, DmDeviceInfo& info) {
             sizeof(align_query),
             &align,
             sizeof(align),
-            &returned,
-            nullptr)) {
-        info.logical_sector_size = align.BytesPerLogicalSector;
-        info.physical_sector_size = align.BytesPerPhysicalSector;
+            &align_returned,
+            nullptr) && align_returned >= sizeof(STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR)) {
+        if (align.BytesPerLogicalSector > 0)
+            info.logical_sector_size = align.BytesPerLogicalSector;
+        if (align.BytesPerPhysicalSector > 0)
+            info.physical_sector_size = align.BytesPerPhysicalSector;
     }
 }
 
@@ -271,7 +278,7 @@ DmStatus platform_enumerate_devices(DmDeviceInfo* out_devices, uint32_t capacity
          ++idx) {
         DWORD needed = 0;
         SetupDiGetDeviceInterfaceDetailW(dev_info_set, &iface_data, nullptr, 0, &needed, nullptr);
-        if (needed == 0) continue;
+        if (needed < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) continue;
 
         std::vector<uint8_t> detail_buf(needed, 0);
         auto* detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(detail_buf.data());

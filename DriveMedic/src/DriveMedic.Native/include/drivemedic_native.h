@@ -126,7 +126,35 @@ typedef struct DmHealthInfo {
 
 #pragma pack(pop)
 
-/* Core Milestone 1 Read-Only C ABI Exports */
+/* Partition table style codes */
+typedef int32_t DmPartitionStyle;
+enum DmPartitionStyleCode {
+    DM_PART_STYLE_MBR = 0,
+    DM_PART_STYLE_GPT = 1,
+    DM_PART_STYLE_RAW = 2
+};
+
+/* Maximum partitions returned per disk */
+#define DM_MAX_PARTITIONS 128u
+
+#pragma pack(push, 8)
+
+typedef struct DmPartitionInfo {
+    uint32_t struct_size;
+    uint32_t partition_number;
+    uint32_t partition_style;       /* DmPartitionStyleCode */
+    uint32_t mbr_partition_type;    /* 0x07 NTFS/exFAT, 0x0B/0x0C FAT32, 0xEE GPT protective, etc. */
+    uint32_t is_bootable;           /* 1 if active/bootable MBR partition */
+    uint32_t is_recognized;         /* 1 if Windows recognized partition */
+    uint64_t starting_offset_bytes;
+    uint64_t length_bytes;
+    char gpt_type_guid[40];         /* Formatted GUID string on GPT disks */
+    char gpt_name[72];              /* UTF-8 truncated GPT partition name */
+} DmPartitionInfo;
+
+#pragma pack(pop)
+
+/* Core Read-Only C ABI Exports */
 DM_API DmStatus DM_CALL dm_get_abi_info(DmAbiInfo* out_info);
 DM_API DmStatus DM_CALL dm_enumerate_devices(
     DmDeviceInfo* out_devices,
@@ -141,6 +169,21 @@ DM_API DmStatus DM_CALL dm_get_health_diagnostics(
     uint32_t device_number,
     DmHealthInfo* out_health
 );
+DM_API DmStatus DM_CALL dm_get_disk_layout(
+    uint32_t device_number,
+    DmPartitionInfo* out_partitions,
+    uint32_t capacity,
+    uint32_t* out_count,
+    uint32_t* out_partition_style
+);
+DM_API DmStatus DM_CALL dm_read_sectors_readonly(
+    uint32_t device_number,
+    uint64_t byte_offset,
+    uint32_t byte_count,
+    uint8_t* out_buffer,
+    uint32_t* out_bytes_read
+);
+DM_API uint32_t DM_CALL dm_get_partition_struct_size(void);
 DM_API DmStatus DM_CALL dm_get_last_error_message(
     char* out_buffer,
     uint32_t buffer_size

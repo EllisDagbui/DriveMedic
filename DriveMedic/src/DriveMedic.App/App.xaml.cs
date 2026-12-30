@@ -16,31 +16,54 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        var dataRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DriveMedic");
-
-        _logger = new StructuredFileLogger(Path.Combine(dataRoot, "logs"));
-
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledDomainException;
 
-        var settings = new JsonSettingsService(Path.Combine(dataRoot, "settings.json"));
-        await settings.LoadAsync();
+        try
+        {
+            var dataRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DriveMedic");
+            Directory.CreateDirectory(dataRoot);
 
-        var repository = new SqliteHistoryRepository(Path.Combine(dataRoot, "drivemedic.db"));
-        await repository.InitializeAsync();
+            _logger = new StructuredFileLogger(Path.Combine(dataRoot, "logs"));
 
-        var storage = new NativeStorageService();
-        var watcher = new DeviceWatcherService();
-        var safety = new SafetyPolicyService();
+            var settings = new JsonSettingsService(Path.Combine(dataRoot, "settings.json"));
+            await settings.LoadAsync();
 
-        var viewModel = new MainViewModel(storage, watcher, repository, settings, safety, _logger);
-        var window = new MainWindow(viewModel, watcher);
-        MainWindow = window;
-        window.Show();
+            var repository = new SqliteHistoryRepository(Path.Combine(dataRoot, "drivemedic.db"));
+            await repository.InitializeAsync();
 
-        await viewModel.RefreshDevicesAsync();
+            var storage = new NativeStorageService();
+            var watcher = new DeviceWatcherService();
+            var safety = new SafetyPolicyService();
+
+            var viewModel = new MainViewModel(storage, watcher, repository, settings, safety, _logger, dataRoot);
+            var window = new MainWindow(viewModel, watcher);
+            MainWindow = window;
+            window.Show();
+
+            await viewModel.RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                if (_logger is not null)
+                    await _logger.LogAsync("Critical", "Startup", "DriveMedic failed to start", ex);
+            }
+            catch
+            {
+                // Logging failure must not mask the startup error dialog
+            }
+
+            MessageBox.Show(
+                $"DriveMedic encountered an error during startup:\n\n{ex.Message}",
+                "DriveMedic Startup Error",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            Shutdown(1);
+        }
     }
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -58,7 +81,14 @@ public partial class App : Application
     {
         if (e.ExceptionObject is Exception ex)
         {
-            _logger?.LogAsync("Critical", "AppDomain", "Unhandled fatal exception", ex).GetAwaiter().GetResult();
+            try
+            {
+                _logger?.LogAsync("Critical", "AppDomain", "Unhandled fatal exception", ex).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Best-effort logging on fatal exit
+            }
         }
     }
 }

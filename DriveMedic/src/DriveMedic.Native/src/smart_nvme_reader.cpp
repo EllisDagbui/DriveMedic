@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <winioctl.h>
 #include <ntddstor.h>
+#include <ntdddisk.h>
 #include <nvme.h>
 
 #include "drivemedic_native.h"
@@ -158,6 +159,92 @@ bool query_smart_predict_failure(HANDLE handle, DmHealthInfo& out) {
     return true;
 }
 
+bool query_ata_smart_attributes(HANDLE handle, DmHealthInfo& out) {
+    /* Query ATA SMART 512-byte attribute sector via SMART_RCV_DRIVE_DATA */
+    constexpr uint32_t kSmartDataBytes = 512u;
+    constexpr uint32_t kInSize = static_cast<uint32_t>(sizeof(SENDCMDINPARAMS));
+    constexpr uint32_t kOutSize = static_cast<uint32_t>(sizeof(SENDCMDOUTPARAMS) - 1 + kSmartDataBytes);
+
+    std::vector<uint8_t> in_buf(kInSize, 0);
+    std::vector<uint8_t> out_buf(kOutSize, 0);
+
+    auto* cmd = reinterpret_cast<SENDCMDINPARAMS*>(in_buf.data());
+    cmd->cBufferSize = kSmartDataBytes;
+    cmd->irDriveRegs.bFeaturesReg = READ_ATTRIBUTES;
+    cmd->irDriveRegs.bSectorCountReg = 1;
+    cmd->irDriveRegs.bSectorNumberReg = 1;
+    cmd->irDriveRegs.bCylLowReg = SMART_CYL_LOW;
+    cmd->irDriveRegs.bCylHighReg = SMART_CYL_HI;
+    cmd->irDriveRegs.bDriveHeadReg = 0xA0;
+    cmd->irDriveRegs.bCommandReg = SMART_CMD;
+    cmd->bDriveNumber = static_cast<BYTE>(out.device_number & 0xFFu);
+
+    DWORD returned = 0;
+    if (!DeviceIoControl(
+            handle,
+            SMART_RCV_DRIVE_DATA,
+            in_buf.data(),
+            kInSize,
+            out_buf.data(),
+            kOutSize,
+            &returned,
+            nullptr)) {
+        out.win32_last_error = GetLastError();
+        return false;
+    }
+
+    if (returned < sizeof(SENDCMDOUTPARAMS) - 1 + 362) {
+        return false;
+    }
+
+    const auto* resp = reinterpret_cast<const SENDCMDOUTPARAMS*>(out_buf.data());
+    const uint8_t* smart_sector = resp->bBuffer;
+    bool parsed_any = false;
+
+    /* Standard ATA SMART table starts at offset 2, with 30 entries of 12 bytes each */
+    for (size_t i = 0; i < 30; ++i) {
+        const uint8_t* entry = smart_sector + 2 + i * 12;
+        const uint8_t id = entry[0];
+        if (id == 0) continue;
+
+        uint64_t raw = 0;
+        for (size_t b = 0; b < 6; ++b) {
+            raw |= (static_cast<uint64_t>(entry[5 + b]) << (b * 8));
+        }
+
+        if (id == 0x09) { /* Power-On Hours */
+            out.power_on_hours = raw;
+            out.available_fields_mask |= DM_HEALTH_HAS_POWER_ON_HOURS;
+            parsed_any = true;
+        } else if (id == 0x0C) { /* Power Cycle Count */
+            out.power_cycle_count = raw;
+            out.available_fields_mask |= DM_HEALTH_HAS_POWER_CYCLES;
+            parsed_any = true;
+        } else if (id == 0xC2 || id == 0xBE) { /* Temperature / Airflow Temperature Celsius */
+            const int32_t temp_c = static_cast<int32_t>(entry[5]);
+            if (temp_c > 0 && temp_c < 120) {
+                out.temperature_celsius = temp_c;
+                out.available_fields_mask |= DM_HEALTH_HAS_TEMPERATURE;
+                parsed_any = true;
+            }
+        } else if (id == 0xE7 && (out.available_fields_mask & DM_HEALTH_HAS_PERCENTAGE_USED) == 0) {
+            /* SSD Life Left (0-100 remaining) -> Percentage Used = 100 - life_left */
+            const uint32_t life_left = entry[3];
+            if (life_left <= 100) {
+                out.percentage_used = 100u - life_left;
+                out.available_fields_mask |= DM_HEALTH_HAS_PERCENTAGE_USED;
+                parsed_any = true;
+            }
+        }
+    }
+
+    if (parsed_any) {
+        out.smart_supported = 1u;
+        copy_cstr(out.diagnostic_source, sizeof(out.diagnostic_source), "ATA SMART (SMART_RCV_DRIVE_DATA)");
+    }
+    return parsed_any;
+}
+
 } // namespace
 
 DmStatus platform_get_health_diagnostics(uint32_t device_number, DmHealthInfo* out_health) {
@@ -199,6 +286,14 @@ DmStatus platform_get_health_diagnostics(uint32_t device_number, DmHealthInfo* o
     }
 
     if (query_nvme_health_log(handle.value, *out_health)) {
+        return DM_STATUS_OK;
+    }
+
+    if (query_ata_smart_attributes(handle.value, *out_health)) {
+        const uint32_t saved_err = out_health->win32_last_error;
+        if (!query_smart_predict_failure(handle.value, *out_health)) {
+            out_health->win32_last_error = saved_err;
+        }
         return DM_STATUS_OK;
     }
 

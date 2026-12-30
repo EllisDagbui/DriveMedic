@@ -92,10 +92,32 @@ internal struct DmHealthInfo
     public string DiagnosticSource;
 }
 
+[StructLayout(LayoutKind.Sequential, Pack = 8, CharSet = CharSet.Ansi)]
+internal struct DmPartitionInfo
+{
+    public uint StructSize;
+    public uint PartitionNumber;
+    public uint PartitionStyle;
+    public uint MbrPartitionType;
+    public uint IsBootable;
+    public uint IsRecognized;
+    public ulong StartingOffsetBytes;
+    public ulong LengthBytes;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 40)]
+    public string GptTypeGuid;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 72)]
+    public string GptName;
+}
+
 internal static class NativeStorageInterop
 {
     [DllImport(NativeConstants.DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern int dm_get_abi_info(out DmAbiInfo outInfo);
+
+    [DllImport(NativeConstants.DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint dm_get_partition_struct_size();
 
     [DllImport(NativeConstants.DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern int dm_enumerate_devices(
@@ -108,6 +130,22 @@ internal static class NativeStorageInterop
 
     [DllImport(NativeConstants.DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern int dm_get_health_diagnostics(uint deviceNumber, ref DmHealthInfo outHealth);
+
+    [DllImport(NativeConstants.DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern int dm_get_disk_layout(
+        uint deviceNumber,
+        [Out] DmPartitionInfo[] outPartitions,
+        uint capacity,
+        out uint outCount,
+        out uint outPartitionStyle);
+
+    [DllImport(NativeConstants.DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern int dm_read_sectors_readonly(
+        uint deviceNumber,
+        ulong byteOffset,
+        uint byteCount,
+        [Out] byte[] outBuffer,
+        out uint outBytesRead);
 
     [DllImport(NativeConstants.DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern int dm_get_last_error_message(
