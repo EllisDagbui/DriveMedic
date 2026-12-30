@@ -4,7 +4,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <initguid.h>
 #include <winioctl.h>
 #include <setupapi.h>
 #include <ntddstor.h>
@@ -26,6 +25,13 @@ void set_last_error(const std::string& message);
 void copy_cstr(char* dest, size_t dest_size, const std::string& src);
 
 namespace {
+
+/* Disk device interface GUID {53F56307-B6BF-11D0-94F2-00A0C91EFB8B}.
+ * Kept file-local to avoid C2374 redefinitions between winioctl.h and ntddstor.h
+ * when initguid.h is active, and to avoid LNK2001 across SDK versions. */
+constexpr GUID kGuidDevInterfaceDisk = {
+    0x53f56307L, 0xb6bf, 0x11d0, { 0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b }
+};
 
 /* RAII wrapper preventing handle leaks across early returns and exceptions */
 struct UniqueHandle {
@@ -239,7 +245,7 @@ DmStatus platform_enumerate_devices(DmDeviceInfo* out_devices, uint32_t capacity
     *out_count = 0;
 
     HDEVINFO dev_info_set = SetupDiGetClassDevsW(
-        &GUID_DEVINTERFACE_DISK,
+        &kGuidDevInterfaceDisk,
         nullptr,
         nullptr,
         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
@@ -261,7 +267,7 @@ DmStatus platform_enumerate_devices(DmDeviceInfo* out_devices, uint32_t capacity
     iface_data.cbSize = sizeof(SP_DEVICE_INTERFACE_DATA);
 
     for (DWORD idx = 0;
-         SetupDiEnumDeviceInterfaces(dev_info_set, nullptr, &GUID_DEVINTERFACE_DISK, idx, &iface_data);
+         SetupDiEnumDeviceInterfaces(dev_info_set, nullptr, &kGuidDevInterfaceDisk, idx, &iface_data);
          ++idx) {
         DWORD needed = 0;
         SetupDiGetDeviceInterfaceDetailW(dev_info_set, &iface_data, nullptr, 0, &needed, nullptr);
