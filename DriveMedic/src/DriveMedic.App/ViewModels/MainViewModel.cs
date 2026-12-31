@@ -97,6 +97,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private CancellationTokenSource? _activeCts;
     private int _layoutLoadVersion;
+    private bool _suppressSelectionReset;
     private string _activeSection = "Dashboard";
     private string _activeViewKind = "Dashboard";
     private OperatingMode _mode;
@@ -316,7 +317,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string CapacityTargetDir { get => _capacityTargetDir; set { _capacityTargetDir = value; OnPropertyChanged(); } }
     public int TestSizeMb { get => _testSizeMb; set { _testSizeMb = value; OnPropertyChanged(); } }
     public string FsLogOutput { get => _fsLogOutput; private set { _fsLogOutput = value; OnPropertyChanged(); } }
-    public string SelectedVolumeRoot { get => _selectedVolumeRoot; set { _selectedVolumeRoot = value; OnPropertyChanged(); RaiseCommandStates(); } }
+    public string SelectedVolumeRoot { get => _selectedVolumeRoot; set { _selectedVolumeRoot = value ?? string.Empty; OnPropertyChanged(); RaiseCommandStates(); } }
     public string RecoveryStatus { get => _recoveryStatus; private set { _recoveryStatus = value; OnPropertyChanged(); } }
     public string RecoveryFilter { get => _recoveryFilter; set { _recoveryFilter = value; OnPropertyChanged(); } }
     public string SurfaceSummary { get => _surfaceSummary; private set { _surfaceSummary = value; OnPropertyChanged(); } }
@@ -338,6 +339,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _selectedDevice;
         set
         {
+            if (_suppressSelectionReset)
+            {
+                _selectedDevice = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasSelectedDevice));
+                return;
+            }
             _selectedDevice = value;
             SelectedHealth = null;
             HealthOverallLabel = value?.HealthLabel ?? "Unchecked";
@@ -488,8 +496,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (idx >= 0)
             {
                 var updated = target with { HealthLabel = assessment.SummaryLabel };
-                Devices[idx] = updated;
-                _selectedDevice = updated;
+                _suppressSelectionReset = true;
+                try
+                {
+                    Devices[idx] = updated;
+                    _selectedDevice = updated;
+                }
+                finally
+                {
+                    _suppressSelectionReset = false;
+                }
                 OnPropertyChanged(nameof(SelectedDevice));
                 OnPropertyChanged(nameof(AttentionCount));
             }
@@ -868,12 +884,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         var selectedNum = SelectedDevice?.DeviceNumber;
         var rawDevices = Devices.Select(d => (d.Source, d.HealthLabel)).ToList();
-        Devices.Clear();
-        foreach (var (d, h) in rawDevices)
-            Devices.Add(new DeviceRowItem(d, _maskSerialNumbers, h));
-        if (selectedNum.HasValue)
-            _selectedDevice = Devices.FirstOrDefault(d => d.DeviceNumber == selectedNum.Value);
+        _suppressSelectionReset = true;
+        try
+        {
+            Devices.Clear();
+            foreach (var (d, h) in rawDevices)
+                Devices.Add(new DeviceRowItem(d, _maskSerialNumbers, h));
+            if (selectedNum.HasValue)
+                _selectedDevice = Devices.FirstOrDefault(d => d.DeviceNumber == selectedNum.Value);
+        }
+        finally
+        {
+            _suppressSelectionReset = false;
+        }
         OnPropertyChanged(nameof(SelectedDevice));
+        OnPropertyChanged(nameof(HasSelectedDevice));
     }
 
     private void PopulateHealthRows(DeviceHealthDiagnostics? h)

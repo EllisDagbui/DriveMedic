@@ -24,9 +24,16 @@ public sealed class JsonSettingsService : ISettingsService
             return;
         }
 
-        await using var stream = File.OpenRead(_settingsPath);
-        var loaded = await JsonSerializer.DeserializeAsync<AppSettings>(stream, SerializerOptions, ct).ConfigureAwait(false);
-        Current = loaded ?? new AppSettings();
+        try
+        {
+            await using var stream = File.OpenRead(_settingsPath);
+            var loaded = await JsonSerializer.DeserializeAsync<AppSettings>(stream, SerializerOptions, ct).ConfigureAwait(false);
+            Current = loaded ?? new AppSettings();
+        }
+        catch (JsonException)
+        {
+            Current = new AppSettings();
+        }
     }
 
     public async Task SaveAsync(AppSettings settings, CancellationToken ct = default)

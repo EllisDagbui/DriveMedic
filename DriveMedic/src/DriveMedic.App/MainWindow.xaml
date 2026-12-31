@@ -16,7 +16,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding StatusMessage}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <ProgressBar Grid.Column="1" Width="140" Height="8" Value="{Binding OperationProgress}" Maximum="100" Margin="14,0" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                <ProgressBar Grid.Column="1" Width="140" Height="8" Value="{Binding OperationProgress, Mode=OneWay}" Maximum="100" Margin="14,0" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
                 <TextBlock Grid.Column="2" Text="{Binding PrivilegeLabel}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
             </Grid>
         </Border>
